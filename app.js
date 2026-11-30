@@ -32,7 +32,7 @@ const sampleData = {
   pms5003: { pm25: 33.0, pm10: 41.0 },
   mq7: { adcRaw: 471, adcFiltered: 471.0, voltageMv: 838.0, coPpm: 0.14 },
   dht22: { temperature: 31.7, humidity: 76.3 },
-  ispu: { pm25: 71.93, pm10: 41.0, tertinggi: 71.93, kategori: "SEDANG" },
+  ispu: { pm25: 71.93, pm10: 41.0, co: 2.01, tertinggi: 71.93, kategori: "SEDANG" },
   updatedAt: null,
 };
 
@@ -151,6 +151,7 @@ function getMainPollutant(ispu) {
   const candidates = [
     { name: "PM2.5", value: Number(ispu.pm25) },
     { name: "PM10", value: Number(ispu.pm10) },
+    { name: "CO", value: Number(ispu.co) },
   ].filter((c) => Number.isFinite(c.value));
   if (!candidates.length) return null;
   return candidates.reduce((a, b) => (b.value > a.value ? b : a));
@@ -175,7 +176,7 @@ function render(data, fallbackTimestampMs = null) {
   const mq7 = data.mq7 || {};
   const dht = data.dht22 || {};
 
-  const tertinggi = ispu.tertinggi ?? ispu.ispuTertinggi ?? Math.max(Number(ispu.pm25) || 0, Number(ispu.pm10) || 0);
+  const tertinggi = ispu.tertinggi ?? ispu.ispuTertinggi ?? Math.max(Number(ispu.pm25) || 0, Number(ispu.pm10) || 0, Number(ispu.co) || 0);
   const category = normalizeCategory(ispu.kategori || ispu.kategoriUdara, tertinggi);
   const main = getMainPollutant(ispu);
   const updatedAtMs = parseTimestampMs(data.updatedAt) ?? fallbackTimestampMs;
@@ -195,6 +196,7 @@ function render(data, fallbackTimestampMs = null) {
   }
   setText("hasilIspuPm25", Number.isFinite(Number(ispu.pm25)) ? fmtFixed(ispu.pm25, 2) : "--");
   setText("hasilIspuPm10", Number.isFinite(Number(ispu.pm10)) ? fmtFixed(ispu.pm10, 2) : "--");
+  setText("hasilIspuCo", Number.isFinite(Number(ispu.co)) ? fmtFixed(ispu.co, 2) : "--");
 
   // Breakdown card: CO, Suhu, Kelembapan (sesuai permintaan)
   setText("breakdownCo", Number.isFinite(Number(mq7.coPpm)) ? fmtFixed(mq7.coPpm, 2) : "--");
@@ -203,8 +205,12 @@ function render(data, fallbackTimestampMs = null) {
 
   setText("mainPollutant", main ? main.name : "--");
   if (main) {
-    const conc = main.name === "PM2.5" ? pms.pm25 : pms.pm10;
-    setText("mainPollutantValue", Number.isFinite(Number(conc)) ? `${fmtFixed(conc, 2)} µg/m³` : "-- µg/m³");
+    if (main.name === "CO") {
+      setText("mainPollutantValue", Number.isFinite(Number(mq7.coPpm)) ? `${fmtFixed(mq7.coPpm, 2)} ppm` : "-- ppm");
+    } else {
+      const conc = main.name === "PM2.5" ? pms.pm25 : pms.pm10;
+      setText("mainPollutantValue", Number.isFinite(Number(conc)) ? `${fmtFixed(conc, 2)} µg/m³` : "-- µg/m³");
+    }
   } else {
     setText("mainPollutantValue", "--");
   }

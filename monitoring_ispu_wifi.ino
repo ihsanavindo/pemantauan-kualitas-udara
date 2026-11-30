@@ -45,6 +45,10 @@ const float FAKTOR_PEMBAGI = 2.0;
 const float R0 = 0.66;  // Nilai R0 hasil kalkulasi di udara bersih (kOhm)
 const float RL = 10.0;  // Resistor beban pada modul MQ-7 (10 kOhm)
 
+// Konversi konsentrasi CO dari ppm ke ug/m3 (pada 25 °C, 1 atm)
+// 1 ppm CO = 1,1456 mg/m3 = 1145,6 ug/m3
+const float CO_PPM_KE_UGM3 = 1145.6;
+
 // Interval pembacaan/output (ms)
 const unsigned long SAMPLE_INTERVAL_MS = 2000;
 
@@ -86,6 +90,7 @@ struct LatestData {
   float kelembapan = NAN;
   float ispuPm25 = NAN;
   float ispuPm10 = NAN;
+  float ispuCo = NAN;
   float ispuTertinggi = NAN;
   String kategori = "BELUM TERSEDIA";
   bool hasPms = false;
@@ -129,6 +134,7 @@ String buildJsonPayload(bool useServerTimestamp = false) {
   json += "\"ispu\":{";
   json += "\"pm25\":" + jsonNumberOrNull(latest.ispuPm25, 2) + ",";
   json += "\"pm10\":" + jsonNumberOrNull(latest.ispuPm10, 2) + ",";
+  json += "\"co\":" + jsonNumberOrNull(latest.ispuCo, 2) + ",";
   json += "\"tertinggi\":" + jsonNumberOrNull(latest.ispuTertinggi, 2) + ",";
   json += "\"kategori\":\"" + latest.kategori + "\"";
   json += "},";
@@ -270,28 +276,45 @@ float hitungPPM_MQ7(float teganganAO_mV) {
 // =====================================================
 // 8. FUNGSI PERHITUNGAN ISPU
 // Berdasarkan Permen LHK No. 14 Tahun 2020
+// Mendukung PM2.5, PM10, dan CO
 // =====================================================
-float hitungISPU(float konsentrasi, bool parameterPM25) {
+enum ParameterISPU {
+  ISPU_PM25,
+  ISPU_PM10,
+  ISPU_CO
+};
+
+float hitungISPU(float konsentrasi, ParameterISPU parameter) {
   if (isnan(konsentrasi) || konsentrasi < 0) {
     return NAN;
   }
 
-  // Batas konsentrasi ambien
+  // Batas konsentrasi ambien (µg/m³, rata-rata 24 jam)
   const float batasPM25[] = {0, 15.5, 55.4, 150.4, 250.4, 500};
   const float batasPM10[] = {0, 50, 150, 350, 420, 500};
+  const float batasCO[]   = {0, 4000, 8000, 15000, 30000, 45000};
 
   // Batas nilai ISPU
   const float batasISPU[] = {0, 50, 100, 200, 300, 500};
 
   const float *batasKonsentrasi;
 
-  if (parameterPM25) {
-    batasKonsentrasi = batasPM25;
-  } else {
-    batasKonsentrasi = batasPM10;
+  switch (parameter) {
+    case ISPU_PM25:
+      batasKonsentrasi = batasPM25;
+      break;
+    case ISPU_PM10:
+      batasKonsentrasi = batasPM10;
+      break;
+    case ISPU_CO:
+      batasKonsentrasi = batasCO;
+      break;
+    default:
+      return NAN;
   }
 
-  // Membatasi nilai maksimum tabel
+  // ISPU resmi dibatasi maksimum 500.
+  // Jika konsentrasi melampaui batas atas tabel, tetap dilaporkan 500.
   if (konsentrasi >= batasKonsentrasi[5]) {
     return 500;
   }
@@ -491,10 +514,15 @@ void sampleSensors() {
   // ---------------------------------------------------
   // E. PERHITUNGAN NILAI ISPU
   // ---------------------------------------------------
-  float ispuPM25 = hitungISPU(pm25Filtered, true);
-  float ispuPM10 = hitungISPU(pm10Filtered, false);
+  // CO dari MQ-7 masih dalam ppm, dikonversi ke ug/m3
+  // agar sesuai tabel batas ambien ISPU (Permen LHK 14/2020).
+  float coUgM3 = coPPM * CO_PPM_KE_UGM3;
 
-  // Nilai ISPU tertinggi
+  float ispuPM25 = hitungISPU(pm25Filtered, ISPU_PM25);
+  float ispuPM10 = hitungISPU(pm10Filtered, ISPU_PM10);
+  float ispuCO   = hitungISPU(coUgM3, ISPU_CO);
+
+  // Nilai ISPU tertinggi dari ketiga parameter
   float ispuTertinggi = NAN;
 
   if (!isnan(ispuPM25)) {
@@ -504,6 +532,12 @@ void sampleSensors() {
   if (!isnan(ispuPM10)) {
     if (isnan(ispuTertinggi) || ispuPM10 > ispuTertinggi) {
       ispuTertinggi = ispuPM10;
+    }
+  }
+
+  if (!isnan(ispuCO)) {
+    if (isnan(ispuTertinggi) || ispuCO > ispuTertinggi) {
+      ispuTertinggi = ispuCO;
     }
   }
 
@@ -520,6 +554,7 @@ void sampleSensors() {
   latest.kelembapan = kelembabanFiltered;
   latest.ispuPm25 = ispuPM25;
   latest.ispuPm10 = ispuPM10;
+  latest.ispuCo = ispuCO;
   latest.ispuTertinggi = ispuTertinggi;
   latest.kategori = kategoriUdara;
 
@@ -547,7 +582,7 @@ void sampleSensors() {
   Serial.printf("ADC Raw            : %d\n", mq7Raw);
   Serial.printf("ADC Filtered       : %.2f\n", mq7Filtered);
   Serial.printf("Tegangan AO        : %.2f mV\n", teganganAO_mV);
-  Serial.printf("Konsentrasi CO     : %.2f ppm\n", coPPM);
+  Serial.printf("Konsentrasi CO     : %.2f ppm (%.0f ug/m3)\n", coPPM, coUgM3);
 
   // Output DHT22
   Serial.println("\n[DATA DHT22]");
@@ -573,6 +608,9 @@ void sampleSensors() {
   }
   if (!isnan(ispuPM10)) {
     Serial.printf("ISPU PM10          : %.2f\n", ispuPM10);
+  }
+  if (!isnan(ispuCO)) {
+    Serial.printf("ISPU CO            : %.2f\n", ispuCO);
   }
   if (!isnan(ispuTertinggi)) {
     Serial.printf("ISPU Tertinggi     : %.2f\n", ispuTertinggi);
