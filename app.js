@@ -611,14 +611,14 @@ function renderTrend(message) {
   const gridLines = yTicks
     .map((v) => {
       const y = yOf(v);
-      return `<line x1="${pad.left}" y1="${r2(y)}" x2="${pad.left + plotW}" y2="${r2(y)}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>`;
+      return `<line x1="${pad.left}" y1="${r2(y)}" x2="${pad.left + plotW}" y2="${r2(y)}" stroke="currentColor" stroke-opacity="0.16" stroke-width="1"/>`;
     })
     .join("");
 
   const yLabels = yTicks
     .map((v) => {
       const y = yOf(v);
-      return `<text x="${pad.left - 12}" y="${r2(y + 4)}" text-anchor="end" fill="rgba(255,255,255,0.42)" font-size="11">${fmtId(v, tickDecimals)}</text>`;
+      return `<text x="${pad.left - 12}" y="${r2(y + 4)}" text-anchor="end" fill="currentColor" fill-opacity="0.85" font-size="11">${fmtId(v, tickDecimals)}</text>`;
     })
     .join("");
 
@@ -631,7 +631,7 @@ function renderTrend(message) {
     .map((idx) => {
       const p = xy[idx];
       const anchor = idx === 0 ? "start" : idx === xy.length - 1 ? "end" : "middle";
-      return `<text x="${r2(p.x)}" y="${height - 7}" text-anchor="${anchor}" fill="rgba(255,255,255,0.42)" font-size="11">${wibClock(p.t)}</text>`;
+      return `<text x="${r2(p.x)}" y="${height - 7}" text-anchor="${anchor}" fill="currentColor" fill-opacity="0.85" font-size="11">${wibClock(p.t)}</text>`;
     })
     .join("");
 
@@ -642,19 +642,23 @@ function renderTrend(message) {
   svg.innerHTML = `
     <defs>
       <linearGradient id="trendAreaFill" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="rgba(255,255,255,0.20)"/>
-        <stop offset="55%" stop-color="rgba(255,255,255,0.06)"/>
-        <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+        <stop offset="0%" stop-color="rgba(15,118,110,0.22)"/>
+        <stop offset="55%" stop-color="rgba(15,118,110,0.07)"/>
+        <stop offset="100%" stop-color="rgba(15,118,110,0)"/>
+      </linearGradient>
+      <linearGradient id="trendStroke" gradientUnits="userSpaceOnUse" x1="${pad.left}" y1="0" x2="${pad.left + plotW}" y2="0">
+        <stop offset="0%" stop-color="#0f766e"/>
+        <stop offset="100%" stop-color="#2563eb"/>
       </linearGradient>
     </defs>
     ${gridLines}
     ${yLabels}
     ${xLabels}
     <path d="${areaPath}" fill="url(#trendAreaFill)"/>
-    <path d="${linePath}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="${linePath}" fill="none" stroke="#f8fafc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="${r2(tip.x)}" cy="${r2(tip.y)}" r="8" fill="rgba(255,255,255,0.14)"/>
-    <circle cx="${r2(tip.x)}" cy="${r2(tip.y)}" r="${rDot}" fill="#ffffff"/>
+    <path d="${linePath}" fill="none" stroke="rgba(15,118,110,0.13)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${linePath}" fill="none" stroke="url(#trendStroke)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${r2(tip.x)}" cy="${r2(tip.y)}" r="8" fill="rgba(15,118,110,0.16)"/>
+    <circle cx="${r2(tip.x)}" cy="${r2(tip.y)}" r="${rDot}" fill="#0f766e" stroke="#ffffff" stroke-width="2"/>
   `;
 
   trend.geo = { xy, pad, plotW, plotH };
