@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Monitoring Kualitas Udara - ISPU</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
   <div class="bg-orb orb-1"></div>
@@ -73,6 +73,46 @@
     </section>
 
     <section class="section">
+      <div class="section-head reveal">
+        <h2 class="section-title">Analisis Kualitas Udara &amp; Validasi ISPU</h2>
+        <div class="trend-ranges" id="trendRanges" role="group" aria-label="Rentang waktu grafik">
+          <button type="button" class="trend-range is-active" data-range="30">30 mnt</button>
+          <button type="button" class="trend-range" data-range="180">3 jam</button>
+          <button type="button" class="trend-range" data-range="1440">24 jam</button>
+        </div>
+      </div>
+
+      <article class="card trend-card reveal" aria-labelledby="trendTitle">
+        <div class="trend-head">
+          <div class="trend-title-block">
+            <p class="trend-eyebrow" id="trendTitle">Tren Nilai <span id="trendMetricName">ISPU</span> <span class="trend-range-text" id="trendRangeLabel">(30 menit terakhir)</span></p>
+            <div class="trend-value-row">
+              <span class="trend-value" id="trendValue">--</span>
+              <span class="trend-unit" id="trendUnit">ISPU</span>
+            </div>
+          </div>
+          <div class="trend-tabs" id="trendTabs" role="group" aria-label="Pilih parameter grafik">
+            <button type="button" class="trend-tab is-active" data-metric="ispu">ISPU</button>
+            <button type="button" class="trend-tab" data-metric="pm25">PM2.5</button>
+            <button type="button" class="trend-tab" data-metric="pm10">PM10</button>
+            <button type="button" class="trend-tab" data-metric="co">CO</button>
+            <button type="button" class="trend-tab" data-metric="temperature">Suhu</button>
+          </div>
+        </div>
+        <div class="trend-chart-wrap" id="trendChartWrap">
+          <svg class="trend-svg" id="trendSvg" role="img" aria-labelledby="trendTitle"></svg>
+          <div class="trend-guide" id="trendGuide" hidden></div>
+          <div class="trend-tooltip" id="trendTooltip" hidden></div>
+          <div class="trend-empty" id="trendEmpty">Menunggu data riwayat dari perangkat…</div>
+        </div>
+        <p class="trend-note">
+          <span id="trendMeta">Belum ada data</span>
+          <span>Rata-rata 1 menit dari <code>/history</code></span>
+        </p>
+      </article>
+    </section>
+
+    <section class="section">
       <h2 class="section-title reveal">Kategori ISPU</h2>
       <div class="legend card reveal">
         <div class="legend-item"><span class="swatch baik"></span><div><strong>Baik</strong><span>0–50</span></div></div>
@@ -128,6 +168,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

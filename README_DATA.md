@@ -27,6 +27,13 @@ Data pada `/latest` akan selalu tertimpa. Data penelitian **wajib** diambil dari
 
 `deviceId` default: `esp32-untan-01` (ubah di `monitoring_ispu_wifi.ino`).
 
+Dashboard web membaca `/latest` untuk angka real-time dan `/history` untuk grafik
+tren. Jika `DEVICE_ID` diganti di firmware, ubah juga di `app.js`:
+
+```js
+const HISTORY_DEVICE_ID = "esp32-untan-01";
+```
+
 ## 3. Konfigurasi firmware
 
 Di bagian atas `monitoring_ispu_wifi.ino`:

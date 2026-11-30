@@ -20,6 +20,10 @@ const firebaseConfig = {
 
 const RTDB_PATH = "latest"; // path data yang dikirim ESP32 (PUT ke /latest.json)
 
+// ID perangkat untuk grafik tren. Samakan dengan DEVICE_ID di firmware.
+const HISTORY_DEVICE_ID = "esp32-untan-01";
+const HISTORY_PATH = "history/" + HISTORY_DEVICE_ID;
+
 const station = {
   location: "Jl. Parit H. Muksin II",
   area: "Sungai Raya, Kabupaten Kubu Raya, Kalimantan Barat",
@@ -292,6 +296,7 @@ function startFirebase() {
     firebase.initializeApp(firebaseConfig);
     const db = firebase.database();
     const ref = db.ref(RTDB_PATH);
+    attachTrend(db);
 
     let serverTimeOffset = 0;
     let hasServerTimeOffset = false;
@@ -405,12 +410,359 @@ function startFirebase() {
   }
 }
 
+// =====================================================
+// GRAFIK TREN (membaca Firebase /history)
+// =====================================================
+const TREND_METRICS = {
+  ispu: { label: "ISPU", unit: "ISPU", digits: 1, field: "ispu" },
+  pm25: { label: "PM2.5", unit: "µg/m³", digits: 1, field: "pm25" },
+  pm10: { label: "PM10", unit: "µg/m³", digits: 1, field: "pm10" },
+  co: { label: "CO", unit: "ppm", digits: 2, field: "coPpm" },
+  temperature: { label: "Suhu", unit: "°C", digits: 1, field: "temperature" },
+};
+
+const TREND_RANGE_LABEL = {
+  30: "30 menit terakhir",
+  180: "3 jam terakhir",
+  1440: "24 jam terakhir",
+};
+
+const trend = { metric: "ispu", range: 30, records: [], db: null, ref: null, geo: null };
+
+function fmtId(value, digits) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "--";
+  return n.toLocaleString("id-ID", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+function wibClock(ms) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Pontianak",
+  }).formatToParts(new Date(ms));
+  const h = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const m = parts.find((p) => p.type === "minute")?.value ?? "00";
+  return `${h}:${m}`;
+}
+
+function niceStep(span, targetTicks = 3) {
+  if (!Number.isFinite(span) || span <= 0) return 1;
+  const rough = span / targetTicks;
+  const pow = Math.pow(10, Math.floor(Math.log10(rough)));
+  const norm = rough / pow;
+  let mult = 1;
+  if (norm > 5) mult = 10;
+  else if (norm > 2) mult = 5;
+  else if (norm > 1) mult = 2;
+  return mult * pow;
+}
+
+function r2(n) {
+  return Math.round(n * 100) / 100;
+}
+
+// Kurva halus tanpa overshoot (monotone cubic, seperti d3.curveMonotoneX)
+function monotonePath(points) {
+  const n = points.length;
+  if (n === 0) return "";
+  if (n === 1) return `M${r2(points[0].x)},${r2(points[0].y)}`;
+
+  const dx = new Array(n - 1);
+  const slope = new Array(n - 1);
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = points[i + 1].x - points[i].x;
+    const dy = points[i + 1].y - points[i].y;
+    slope[i] = dx[i] === 0 ? 0 : dy / dx[i];
+  }
+
+  const tangent = new Array(n);
+  tangent[0] = slope[0];
+  tangent[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (slope[i - 1] * slope[i] <= 0) {
+      tangent[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      tangent[i] = (w1 + w2) / (w1 / slope[i - 1] + w2 / slope[i]);
+    }
+  }
+
+  let d = `M${r2(points[0].x)},${r2(points[0].y)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const x1 = points[i].x + dx[i] / 3;
+    const y1 = points[i].y + (tangent[i] * dx[i]) / 3;
+    const x2 = points[i + 1].x - dx[i] / 3;
+    const y2 = points[i + 1].y - (tangent[i + 1] * dx[i]) / 3;
+    d += ` C${r2(x1)},${r2(y1)} ${r2(x2)},${r2(y2)} ${r2(points[i + 1].x)},${r2(points[i + 1].y)}`;
+  }
+  return d;
+}
+
+function attachTrend(db) {
+  trend.db = db;
+  reloadTrend();
+}
+
+function reloadTrend() {
+  if (!trend.db) return;
+  if (trend.ref) {
+    trend.ref.off();
+    trend.ref = null;
+  }
+  trend.ref = trend.db.ref(HISTORY_PATH).limitToLast(trend.range);
+  trend.ref.on(
+    "value",
+    (snapshot) => {
+      const val = snapshot.val();
+      if (!val || typeof val !== "object") {
+        trend.records = [];
+        renderTrend("Belum ada riwayat. Pastikan perangkat mengirim ke /history.");
+        return;
+      }
+      trend.records = Object.values(val)
+        .filter((r) => r && typeof r === "object")
+        .map((r) => ({ t: parseTimestampMs(r.measuredAt) ?? parseTimestampMs(r.receivedAt), r }))
+        .filter((item) => item.t !== null)
+        .sort((a, b) => a.t - b.t);
+      renderTrend();
+    },
+    (err) => {
+      console.warn("Gagal membaca riwayat /history:", err);
+      trend.records = [];
+      renderTrend("Riwayat tidak dapat dibaca. Cek aturan (rules) Firebase.");
+    }
+  );
+}
+
+function renderTrend(message) {
+  const svg = document.getElementById("trendSvg");
+  const wrap = document.getElementById("trendChartWrap");
+  const emptyEl = document.getElementById("trendEmpty");
+  if (!svg || !wrap) return;
+
+  const metric = TREND_METRICS[trend.metric] || TREND_METRICS.ispu;
+  setText("trendMetricName", metric.label);
+  setText("trendUnit", metric.unit);
+  setText("trendRangeLabel", `(${TREND_RANGE_LABEL[trend.range] || ""})`);
+
+  const points = trend.records
+    .map((item) => ({ t: item.t, v: Number(item.r[metric.field]) }))
+    .filter((p) => Number.isFinite(p.v));
+
+  const lastPoint = points[points.length - 1];
+  setText("trendValue", lastPoint ? fmtId(lastPoint.v, metric.digits) : "--");
+  hideTrendHover();
+
+  if (points.length < 2) {
+    svg.innerHTML = "";
+    trend.geo = null;
+    if (emptyEl) {
+      emptyEl.textContent = message || "Menunggu minimal 2 menit data riwayat…";
+      emptyEl.hidden = false;
+    }
+    setText("trendMeta", "Belum ada data");
+    return;
+  }
+  if (emptyEl) emptyEl.hidden = true;
+
+  const width = wrap.clientWidth || 640;
+  const height = wrap.clientHeight || 250;
+  const pad = { top: 18, right: 16, bottom: 26, left: 40 };
+  const plotW = Math.max(10, width - pad.left - pad.right);
+  const plotH = Math.max(10, height - pad.top - pad.bottom);
+
+  const values = points.map((p) => p.v);
+  const tMin = points[0].t;
+  const tMax = points[points.length - 1].t;
+  const spanT = tMax - tMin;
+  const useTime = spanT > 0;
+
+  let vMin = Math.min(...values);
+  let vMax = Math.max(...values);
+  if (!(vMax > vMin)) {
+    const padV = Math.abs(vMax) * 0.02 || 1;
+    vMin -= padV;
+    vMax += padV;
+  }
+  const rawSpan = vMax - vMin;
+  const step = niceStep(rawSpan, 3);
+  const lo = Math.floor((vMin - rawSpan * 0.15) / step) * step;
+  const hi = Math.ceil((vMax + rawSpan * 0.15) / step) * step;
+
+  const xOf = (t, i) =>
+    pad.left + (useTime ? ((t - tMin) / spanT) * plotW : (plotW * i) / Math.max(1, points.length - 1));
+  const yOf = (v) => pad.top + plotH - ((v - lo) / (hi - lo || 1)) * plotH;
+
+  const xy = points.map((p, i) => ({ x: xOf(p.t, i), y: yOf(p.v), t: p.t, v: p.v }));
+  const linePath = monotonePath(xy);
+  const baseline = pad.top + plotH;
+  const areaPath = `${linePath} L${r2(xy[xy.length - 1].x)},${baseline} L${r2(xy[0].x)},${baseline} Z`;
+
+  const tickDecimals = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  const yTicks = [];
+  for (let v = lo; v <= hi + step * 0.001; v += step) yTicks.push(v);
+
+  const gridLines = yTicks
+    .map((v) => {
+      const y = yOf(v);
+      return `<line x1="${pad.left}" y1="${r2(y)}" x2="${pad.left + plotW}" y2="${r2(y)}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>`;
+    })
+    .join("");
+
+  const yLabels = yTicks
+    .map((v) => {
+      const y = yOf(v);
+      return `<text x="${pad.left - 12}" y="${r2(y + 4)}" text-anchor="end" fill="rgba(255,255,255,0.42)" font-size="11">${fmtId(v, tickDecimals)}</text>`;
+    })
+    .join("");
+
+  const labelCount = Math.min(6, xy.length);
+  const idxLabel = [];
+  for (let i = 0; i < labelCount; i++) {
+    idxLabel.push(Math.round((i * (xy.length - 1)) / Math.max(1, labelCount - 1)));
+  }
+  const xLabels = [...new Set(idxLabel)]
+    .map((idx) => {
+      const p = xy[idx];
+      const anchor = idx === 0 ? "start" : idx === xy.length - 1 ? "end" : "middle";
+      return `<text x="${r2(p.x)}" y="${height - 7}" text-anchor="${anchor}" fill="rgba(255,255,255,0.42)" font-size="11">${wibClock(p.t)}</text>`;
+    })
+    .join("");
+
+  const tip = xy[xy.length - 1];
+  const rDot = 3.6;
+
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="trendAreaFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="rgba(255,255,255,0.20)"/>
+        <stop offset="55%" stop-color="rgba(255,255,255,0.06)"/>
+        <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+      </linearGradient>
+    </defs>
+    ${gridLines}
+    ${yLabels}
+    ${xLabels}
+    <path d="${areaPath}" fill="url(#trendAreaFill)"/>
+    <path d="${linePath}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${linePath}" fill="none" stroke="#f8fafc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${r2(tip.x)}" cy="${r2(tip.y)}" r="8" fill="rgba(255,255,255,0.14)"/>
+    <circle cx="${r2(tip.x)}" cy="${r2(tip.y)}" r="${rDot}" fill="#ffffff"/>
+  `;
+
+  trend.geo = { xy, pad, plotW, plotH };
+  setText("trendMeta", `${points.length} titik · ${wibClock(points[0].t)}–${wibClock(tip.t)} WIB`);
+}
+
+function hideTrendHover() {
+  const tooltip = document.getElementById("trendTooltip");
+  const guide = document.getElementById("trendGuide");
+  if (tooltip) tooltip.hidden = true;
+  if (guide) guide.hidden = true;
+}
+
+function onTrendPointer(event) {
+  const geo = trend.geo;
+  const wrap = document.getElementById("trendChartWrap");
+  const tooltip = document.getElementById("trendTooltip");
+  const guide = document.getElementById("trendGuide");
+  if (!geo || !wrap || !tooltip || !guide) return;
+
+  const rect = wrap.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  if (x < geo.pad.left - 24 || x > geo.pad.left + geo.plotW + 24) {
+    hideTrendHover();
+    return;
+  }
+
+  let nearest = geo.xy[0];
+  let best = Infinity;
+  for (const p of geo.xy) {
+    const d = Math.abs(p.x - x);
+    if (d < best) {
+      best = d;
+      nearest = p;
+    }
+  }
+
+  const metric = TREND_METRICS[trend.metric] || TREND_METRICS.ispu;
+
+  guide.hidden = false;
+  guide.style.left = `${nearest.x}px`;
+  guide.style.top = `${geo.pad.top}px`;
+  guide.style.height = `${geo.plotH}px`;
+
+  tooltip.hidden = false;
+  tooltip.innerHTML = `<strong>${fmtId(nearest.v, metric.digits)} ${metric.unit}</strong><span>${wibClock(nearest.t)} WIB</span>`;
+  tooltip.style.left = `${Math.min(Math.max(nearest.x, 58), rect.width - 58)}px`;
+  if (nearest.y - 12 < 46) {
+    tooltip.style.transform = "translate(-50%, 0)";
+    tooltip.style.top = `${nearest.y + 16}px`;
+  } else {
+    tooltip.style.transform = "translate(-50%, -100%)";
+    tooltip.style.top = `${nearest.y - 12}px`;
+  }
+}
+
+function initTrendControls() {
+  const tabs = document.getElementById("trendTabs");
+  if (tabs) {
+    tabs.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-metric]");
+      if (!btn || !TREND_METRICS[btn.dataset.metric]) return;
+      trend.metric = btn.dataset.metric;
+      tabs.querySelectorAll(".trend-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderTrend();
+    });
+  }
+
+  const ranges = document.getElementById("trendRanges");
+  if (ranges) {
+    ranges.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-range]");
+      if (!btn) return;
+      const value = Number(btn.dataset.range);
+      if (!Number.isFinite(value) || value === trend.range) return;
+      trend.range = value;
+      ranges.querySelectorAll(".trend-range").forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderTrend();
+      reloadTrend();
+    });
+  }
+
+  const wrap = document.getElementById("trendChartWrap");
+  if (wrap) {
+    wrap.addEventListener("pointermove", onTrendPointer);
+    wrap.addEventListener("pointerleave", hideTrendHover);
+  }
+
+  if (wrap && typeof ResizeObserver !== "undefined") {
+    let raf = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => renderTrend());
+    });
+    observer.observe(wrap);
+  }
+
+  renderTrend();
+}
+
 (async function main() {
   initMap();
   revealOnLoad();
+  initTrendControls();
   if (DATA_MODE === "firebase") {
     startFirebase();
   } else {
+    renderTrend("Grafik tren membaca Firebase /history. Mode HTTP belum mendukung grafik.");
     await loadData();
     if (DATA_ENDPOINT) setInterval(loadData, POLL_INTERVAL_MS);
   }
