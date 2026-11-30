@@ -21,10 +21,10 @@ const firebaseConfig = {
 const RTDB_PATH = "latest"; // path data yang dikirim ESP32 (PUT ke /latest.json)
 
 const station = {
-  location: "Lab Workshop, Resiskom, Universitas Tanjungpura",
-  area: "Pontianak, Kalimantan Barat",
-  address: "W8VW+43W, Jl. Jenderal Ahmad Yani, Bansir Laut, Kec. Pontianak Tenggara, Kota Pontianak, Kalimantan Barat 78115",
-  coordinates: { lat: -0.05706330465544652, lng: 109.34515151019522 },
+  location: "Jl. Parit H. Muksin II",
+  area: "Sungai Raya, Kabupaten Kubu Raya, Kalimantan Barat",
+  address: "0°06'20.3\"S 109°21'39.9\"E",
+  coordinates: { lat: -0.10563888888888889, lng: 109.36108333333333 },
 };
 
 // Data contoh sesuai output serial ESP32
@@ -187,7 +187,12 @@ function render(data, fallbackTimestampMs = null) {
   setText("ispuTertinggi", Number.isFinite(Number(tertinggi)) ? fmtFixed(tertinggi, 2) : "--");
   setText("hasilIspuTertinggi", Number.isFinite(Number(tertinggi)) ? fmtFixed(tertinggi, 2) : "--");
   setText("kategoriUdara", category.label.toUpperCase());
-  setText("hasilKategori", (ispu.kategori || category.label).toString().toUpperCase());
+  const hasilKategoriEl = document.getElementById("hasilKategori");
+  if (hasilKategoriEl) {
+    hasilKategoriEl.textContent = (ispu.kategori || category.label).toString().toUpperCase();
+    const catColors = { baik: "#2e7d32", sedang: "#1565c0", "tidak-sehat": "#b8860b", "sangat-tidak-sehat": "#c62828", berbahaya: "#212121" };
+    hasilKategoriEl.style.color = catColors[category.key] || "#13232f";
+  }
   setText("hasilIspuPm25", Number.isFinite(Number(ispu.pm25)) ? fmtFixed(ispu.pm25, 2) : "--");
   setText("hasilIspuPm10", Number.isFinite(Number(ispu.pm10)) ? fmtFixed(ispu.pm10, 2) : "--");
 
@@ -211,8 +216,6 @@ function render(data, fallbackTimestampMs = null) {
   setText("pm25", Number.isFinite(Number(pms.pm25)) ? fmtFixed(pms.pm25, 2) : "--");
   setText("pm10", Number.isFinite(Number(pms.pm10)) ? fmtFixed(pms.pm10, 2) : "--");
 
-  setText("adcRaw", mq7.adcRaw ?? "--");
-  setText("adcFiltered", Number.isFinite(Number(mq7.adcFiltered)) ? fmtFixed(mq7.adcFiltered, 2) : (mq7.adcFiltered ?? "--"));
   setText("teganganAo", Number.isFinite(Number(mq7.voltageMv)) ? fmtFixed(mq7.voltageMv, 2) : "--");
   setText("coPpm", Number.isFinite(Number(mq7.coPpm)) ? fmtFixed(mq7.coPpm, 2) : "--");
 
@@ -231,10 +234,13 @@ let map, marker;
 function initMap() {
   const { lat, lng } = station.coordinates;
   map = L.map("map", { scrollWheelZoom: false }).setView([lat, lng], 16);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
-  const popupText = `<strong>${station.location}</strong><br>${station.address || station.area}`;
+  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 19,
+    attribution: "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community"
+  }).addTo(map);
+  const popupText = `<strong>${station.location}</strong><br>${station.area}<br>${station.address}`;
   marker = L.marker([lat, lng]).addTo(map).bindPopup(popupText);
-  document.getElementById("mapLink").href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+  document.getElementById("mapLink").href = `https://www.google.com/maps?q=${lat},${lng}`;
 }
 
 let httpLastUpdatedMs = null;
