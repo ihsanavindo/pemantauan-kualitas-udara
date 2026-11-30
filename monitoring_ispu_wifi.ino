@@ -6,6 +6,9 @@
 #include <DHT.h>
 #include <PMS.h>
 #include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
 
 // =====================================================
 // KONFIGURASI WIFI (ubah sesuai jaringan Anda)
@@ -23,6 +26,24 @@ WebServer server(80);
 const char* FIREBASE_HOST = "https://monitoring-kualitas-udar-cffd5-default-rtdb.asia-southeast1.firebasedatabase.app";
 const char* FIREBASE_AUTH = ""; // isi token/?auth= jika rules membutuhkan, kosongkan jika test mode (read/write terbuka)
 const bool  FIREBASE_ENABLED = true;
+
+// =====================================================
+// IDENTITAS PERANGKAT & PENGAMBILAN DATA PENELITIAN
+// =====================================================
+const char* DEVICE_ID = "esp32-untan-01";
+const char* FIRMWARE_VERSION = "2.1.0";
+const char* STATION_NAME = "Jl. Parit H. Muksin II";
+const float STATION_LAT = -0.1056389;
+const float STATION_LNG = 109.3610833;
+
+// Riwayat dikirim setiap 1 menit (agregat dari sampel 2 detik)
+const unsigned long HISTORY_INTERVAL_MS = 60000UL;
+const int HISTORY_BUFFER_MAX = 10;
+
+// Sinkronisasi waktu NTP (WIB = UTC+7)
+const char* NTP_SERVER_1 = "pool.ntp.org";
+const char* NTP_SERVER_2 = "time.nist.gov";
+const long WIB_OFFSET_SEC = 7 * 3600;
 
 // =====================================================
 // 1. DEFINISI PIN ESP32-S3 & KONSTANTA
@@ -108,6 +129,41 @@ struct LatestData {
 
 LatestData latest;
 unsigned long lastSampleMs = 0;
+unsigned long lastHistoryMs = 0;
+
+// Statistik agregat untuk riwayat 1 menit
+struct Statistik {
+  uint32_t jumlah = 0;
+  float total = 0;
+  float minimum = NAN;
+  float maksimum = NAN;
+
+  void tambah(float nilai) {
+    if (isnan(nilai) || isinf(nilai)) return;
+    jumlah++;
+    total += nilai;
+    if (isnan(minimum) || nilai < minimum) minimum = nilai;
+    if (isnan(maksimum) || nilai > maksimum) maksimum = nilai;
+  }
+
+  float rataRata() const {
+    return jumlah > 0 ? total / jumlah : NAN;
+  }
+
+  void reset() {
+    jumlah = 0;
+    total = 0;
+    minimum = NAN;
+    maksimum = NAN;
+  }
+};
+
+Statistik statPM25, statPM10, statCO, statSuhu, statKelembapan;
+unsigned long siklusSampel = 0;
+
+// Buffer sederhana di RAM jika pengiriman riwayat gagal (mis. WiFi putus)
+String bufferRiwayat[HISTORY_BUFFER_MAX];
+int jumlahBufferRiwayat = 0;
 
 // =====================================================
 // FUNGSI UTIL JSON
@@ -157,7 +213,7 @@ String buildJsonPayload(bool useServerTimestamp = false) {
   return json;
 }
 
-bool sendToFirebase(const String &json) {
+bool kirimJsonFirebase(const String &path, const String &json, bool gunakanPOST) {
   if (!FIREBASE_ENABLED) return false;
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("Firebase: WiFi tidak terhubung, skip kirim.");
@@ -168,7 +224,7 @@ bool sendToFirebase(const String &json) {
   client.setInsecure(); // prototipe: lewati verifikasi sertifikat TLS
 
   HTTPClient https;
-  String url = String(FIREBASE_HOST) + "/latest.json";
+  String url = String(FIREBASE_HOST) + path;
   if (String(FIREBASE_AUTH).length() > 0) {
     url += "?auth=" + String(FIREBASE_AUTH);
   }
@@ -179,16 +235,20 @@ bool sendToFirebase(const String &json) {
   }
 
   https.addHeader("Content-Type", "application/json");
-  int httpCode = https.PUT(json);
+  int httpCode = gunakanPOST ? https.POST(json) : https.PUT(json);
   if (httpCode > 0 && httpCode < 300) {
-    Serial.printf("Firebase: update OK (HTTP %d)\n", httpCode);
+    Serial.printf("Firebase: %s OK (HTTP %d)\n", path.c_str(), httpCode);
     https.end();
     return true;
   } else {
-    Serial.printf("Firebase: gagal (HTTP %d) %s\n", httpCode, https.errorToString(httpCode).c_str());
+    Serial.printf("Firebase: gagal %s (HTTP %d) %s\n", path.c_str(), httpCode, https.errorToString(httpCode).c_str());
     https.end();
     return false;
   }
+}
+
+bool sendToFirebase(const String &json) {
+  return kirimJsonFirebase("/latest.json", json, false);
 }
 
 void handleData() {
@@ -361,6 +421,172 @@ String dapatkanKategoriISPU(float nilai) {
   }
 }
 
+// =====================================================
+// 9B. RIWAYAT PENELITIAN (FIREBASE /history)
+// =====================================================
+String epochMsJson() {
+  time_t sekarang = time(nullptr);
+  // Jika NTP belum tersinkron, kirim null agar tidak menghasilkan 1970
+  if (sekarang < 1600000000) return "null";
+
+  char buf[24];
+  snprintf(buf, sizeof(buf), "%lu000", (unsigned long)sekarang);
+  return String(buf);
+}
+
+void resetAgregat() {
+  statPM25.reset();
+  statPM10.reset();
+  statCO.reset();
+  statSuhu.reset();
+  statKelembapan.reset();
+  siklusSampel = 0;
+}
+
+String buildHistoryJson() {
+  float pm25Avg = statPM25.rataRata();
+  float pm10Avg = statPM10.rataRata();
+  float coAvg = statCO.rataRata();
+  float suhuAvg = statSuhu.rataRata();
+  float rhAvg = statKelembapan.rataRata();
+  float coUgM3 = coAvg * CO_PPM_KE_UGM3;
+
+  float ispuPM25 = hitungISPU(pm25Avg, ISPU_PM25);
+  float ispuPM10 = hitungISPU(pm10Avg, ISPU_PM10);
+  float ispuCO = hitungISPU(coUgM3, ISPU_CO);
+
+  float ispuTertinggi = NAN;
+  if (!isnan(ispuPM25)) ispuTertinggi = ispuPM25;
+  if (!isnan(ispuPM10) && (isnan(ispuTertinggi) || ispuPM10 > ispuTertinggi)) ispuTertinggi = ispuPM10;
+  if (!isnan(ispuCO) && (isnan(ispuTertinggi) || ispuCO > ispuTertinggi)) ispuTertinggi = ispuCO;
+
+  String kategori = dapatkanKategoriISPU(ispuTertinggi);
+
+  bool melebihi = false;
+  if (!isnan(statPM25.maksimum) && statPM25.maksimum > 500) melebihi = true;
+  if (!isnan(statPM10.maksimum) && statPM10.maksimum > 500) melebihi = true;
+  if (!isnan(statCO.maksimum) && statCO.maksimum * CO_PPM_KE_UGM3 > 45000) melebihi = true;
+
+  String json = "{";
+  json += "\"deviceId\":\"" + String(DEVICE_ID) + "\",";
+  json += "\"fw\":\"" + String(FIRMWARE_VERSION) + "\",";
+  json += "\"measuredAt\":" + epochMsJson() + ",";
+  json += "\"receivedAt\":{\".sv\":\"timestamp\"},";
+  json += "\"samples\":" + String(siklusSampel) + ",";
+
+  json += "\"pm25\":" + jsonNumberOrNull(pm25Avg, 2) + ",";
+  json += "\"pm25Min\":" + jsonNumberOrNull(statPM25.minimum, 2) + ",";
+  json += "\"pm25Max\":" + jsonNumberOrNull(statPM25.maksimum, 2) + ",";
+
+  json += "\"pm10\":" + jsonNumberOrNull(pm10Avg, 2) + ",";
+  json += "\"pm10Min\":" + jsonNumberOrNull(statPM10.minimum, 2) + ",";
+  json += "\"pm10Max\":" + jsonNumberOrNull(statPM10.maksimum, 2) + ",";
+
+  json += "\"coPpm\":" + jsonNumberOrNull(coAvg, 2) + ",";
+  json += "\"coPpmMin\":" + jsonNumberOrNull(statCO.minimum, 2) + ",";
+  json += "\"coPpmMax\":" + jsonNumberOrNull(statCO.maksimum, 2) + ",";
+  json += "\"coUgM3\":" + jsonNumberOrNull(coUgM3, 1) + ",";
+
+  json += "\"temperature\":" + jsonNumberOrNull(suhuAvg, 2) + ",";
+  json += "\"temperatureMin\":" + jsonNumberOrNull(statSuhu.minimum, 2) + ",";
+  json += "\"temperatureMax\":" + jsonNumberOrNull(statSuhu.maksimum, 2) + ",";
+
+  json += "\"humidity\":" + jsonNumberOrNull(rhAvg, 2) + ",";
+  json += "\"humidityMin\":" + jsonNumberOrNull(statKelembapan.minimum, 2) + ",";
+  json += "\"humidityMax\":" + jsonNumberOrNull(statKelembapan.maksimum, 2) + ",";
+
+  json += "\"ispuPm25\":" + jsonNumberOrNull(ispuPM25, 2) + ",";
+  json += "\"ispuPm10\":" + jsonNumberOrNull(ispuPM10, 2) + ",";
+  json += "\"ispuCo\":" + jsonNumberOrNull(ispuCO, 2) + ",";
+  json += "\"ispu\":" + jsonNumberOrNull(ispuTertinggi, 2) + ",";
+  json += "\"kategori\":\"" + kategori + "\",";
+  json += "\"melebihiBatas\":" + String(melebihi ? "true" : "false") + ",";
+
+  json += "\"rssi\":" + String(WiFi.RSSI()) + ",";
+  json += "\"uptimeSec\":" + String((unsigned long)(millis() / 1000)) + ",";
+  json += "\"freeHeap\":" + String(ESP.getFreeHeap()) + ",";
+  json += "\"pmsOk\":" + String(statPM25.jumlah > 0 ? "true" : "false") + ",";
+  json += "\"dhtOk\":" + String(statSuhu.jumlah > 0 ? "true" : "false");
+  json += "}";
+  return json;
+}
+
+void queueRiwayat(const String &json) {
+  if (jumlahBufferRiwayat < HISTORY_BUFFER_MAX) {
+    bufferRiwayat[jumlahBufferRiwayat++] = json;
+  } else {
+    // Buffer penuh: buang record tertua, simpan yang terbaru
+    for (int i = 1; i < HISTORY_BUFFER_MAX; i++) {
+      bufferRiwayat[i - 1] = bufferRiwayat[i];
+    }
+    bufferRiwayat[HISTORY_BUFFER_MAX - 1] = json;
+    Serial.println("Riwayat: buffer penuh, record tertua dibuang.");
+  }
+}
+
+void flushRiwayat(int maksimal) {
+  if (jumlahBufferRiwayat == 0) return;
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (!FIREBASE_ENABLED) return;
+
+  int terkirim = 0;
+  while (jumlahBufferRiwayat > 0 && terkirim < maksimal) {
+    String path = String("/history/") + DEVICE_ID + ".json";
+    if (!kirimJsonFirebase(path, bufferRiwayat[0], true)) break;
+
+    for (int i = 1; i < jumlahBufferRiwayat; i++) {
+      bufferRiwayat[i - 1] = bufferRiwayat[i];
+    }
+    bufferRiwayat[jumlahBufferRiwayat - 1] = "";
+    jumlahBufferRiwayat--;
+    terkirim++;
+  }
+
+  if (terkirim > 0) {
+    Serial.printf("Riwayat: %d record buffer terkirim.\n", terkirim);
+  }
+}
+
+void kirimRiwayat() {
+  flushRiwayat(2);
+
+  String json = buildHistoryJson();
+  bool ok = kirimJsonFirebase(String("/history/") + DEVICE_ID + ".json", json, true);
+
+  if (ok) {
+    Serial.printf("Riwayat: 1 menit tersimpan (%lu sampel).\n", siklusSampel);
+  } else {
+    queueRiwayat(json);
+    Serial.printf("Riwayat: gagal kirim, masuk buffer (%d).\n", jumlahBufferRiwayat);
+  }
+
+  resetAgregat();
+}
+
+bool kirimMetadataPerangkat() {
+  String json = "{";
+  json += "\"deviceId\":\"" + String(DEVICE_ID) + "\",";
+  json += "\"nama\":\"ESP32-S3 Monitoring ISPU\",";
+  json += "\"lokasi\":\"" + String(STATION_NAME) + "\",";
+  json += "\"lat\":" + String(STATION_LAT, 7) + ",";
+  json += "\"lng\":" + String(STATION_LNG, 7) + ",";
+  json += "\"r0\":" + String(R0, 3) + ",";
+  json += "\"rl\":" + String(RL, 2) + ",";
+  json += "\"faktorPembagi\":" + String(FAKTOR_PEMBAGI, 2) + ",";
+  json += "\"fw\":\"" + String(FIRMWARE_VERSION) + "\",";
+  json += "\"intervalRiwayatDetik\":" + String(HISTORY_INTERVAL_MS / 1000);
+  json += "}";
+
+  bool ok = kirimJsonFirebase(String("/meta/devices/") + DEVICE_ID + ".json", json, false);
+  Serial.printf("Metadata perangkat: %s\n", ok ? "OK" : "gagal");
+  return ok;
+}
+
+void setupNTP() {
+  configTime(WIB_OFFSET_SEC, 0, NTP_SERVER_1, NTP_SERVER_2);
+  Serial.println("NTP: sinkronisasi waktu dimulai.");
+}
+
 void printWiFiInfo() {
   Serial.print("WiFi terhubung. IP ESP32: ");
   Serial.println(WiFi.localIP());
@@ -418,6 +644,9 @@ void setup() {
 
   Serial.println("Memulai koneksi WiFi...");
   connectWiFi();
+
+  setupNTP();
+  lastHistoryMs = millis();
 
   server.on("/", HTTP_GET, handleRoot);
   server.on("/data", HTTP_GET, handleData);
@@ -514,6 +743,14 @@ void sampleSensors() {
   float pm10Filtered = medianFilter(filterPM10);
   float suhuFiltered = medianFilter(filterSuhu);
   float kelembabanFiltered = medianFilter(filterKelembaban);
+
+  // Akumulasi untuk riwayat 1 menit
+  statPM25.tambah(pm25Filtered);
+  statPM10.tambah(pm10Filtered);
+  statCO.tambah(coPPM);
+  statSuhu.tambah(suhuFiltered);
+  statKelembapan.tambah(kelembabanFiltered);
+  siklusSampel++;
 
   // ---------------------------------------------------
   // E. PERHITUNGAN NILAI ISPU
@@ -667,5 +904,26 @@ void loop() {
   if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
     lastSampleMs = now;
     sampleSensors();
+  }
+
+  // Kirim metadata perangkat sekali (atau ulangi tiap 30 detik bila gagal)
+  static bool metadataTerkirim = false;
+  static unsigned long lastMetadataMs = 0;
+  if (connected && !metadataTerkirim && millis() - lastMetadataMs > 30000) {
+    lastMetadataMs = millis();
+    metadataTerkirim = kirimMetadataPerangkat();
+  }
+
+  // Kirim agregat riwayat setiap 1 menit
+  if (millis() - lastHistoryMs >= HISTORY_INTERVAL_MS) {
+    lastHistoryMs = millis();
+    kirimRiwayat();
+  }
+
+  // Coba kirim ulang buffer riwayat yang tertunda
+  static unsigned long lastRetryRiwayat = 0;
+  if (millis() - lastRetryRiwayat >= 30000) {
+    lastRetryRiwayat = millis();
+    flushRiwayat(2);
   }
 }

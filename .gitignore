@@ -1,0 +1,13 @@
+# Data penelitian (jangan commit data mentah)
+data_historis*.csv
+data_historis*.json
+ringkasan_*.csv
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Arduino build
+build/
