@@ -88,6 +88,13 @@ h1 { margin: 0; font-size: clamp(1.4rem, 2.8vw, 2.1rem); line-height: 1.2; }
 .ispu-value-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
 .ispu-value { font-size: clamp(3.1rem, 6vw, 4.6rem); font-weight: 800; line-height: 1; text-shadow: 0 6px 20px rgba(0,0,0,.12); transition: transform .3s ease; }
 .ispu-unit { font-size: 1.05rem; font-weight: 700; opacity: .95; align-self: flex-end; margin-bottom: 8px; }
+.ispu-over {
+  display: inline-flex; align-items: center; align-self: flex-end; margin-bottom: 8px;
+  padding: 3px 10px; border-radius: 999px; font-size: .85rem; font-weight: 800;
+  letter-spacing: .02em; color: #ffcdd2; background: rgba(255,255,255,.16);
+  border: 1px solid rgba(255,255,255,.38);
+}
+.ispu-over[hidden] { display: none; }
 .ispu-category { margin: 0; font-size: 1.55rem; font-weight: 800; letter-spacing: .02em; }
 .ispu-side { text-align: right; min-width: 150px; }
 .main-pollutant { margin: 8px 0 2px; font-size: 1.8rem; font-weight: 800; }

@@ -49,6 +49,14 @@ const float RL = 10.0;  // Resistor beban pada modul MQ-7 (10 kOhm)
 // 1 ppm CO = 1,1456 mg/m3 = 1145,6 ug/m3
 const float CO_PPM_KE_UGM3 = 1145.6;
 
+// Kode parameter ISPU.
+// Sengaja memakai uint8_t (bukan enum) karena Arduino IDE menaruh
+// prototipe fungsi otomatis sebelum deklarasi enum, sehingga tipe
+// enum kustom pada parameter fungsi bisa gagal dikompilasi.
+const uint8_t ISPU_PM25 = 0;
+const uint8_t ISPU_PM10 = 1;
+const uint8_t ISPU_CO   = 2;
+
 // Interval pembacaan/output (ms)
 const unsigned long SAMPLE_INTERVAL_MS = 2000;
 
@@ -92,6 +100,7 @@ struct LatestData {
   float ispuPm10 = NAN;
   float ispuCo = NAN;
   float ispuTertinggi = NAN;
+  bool ispuMelebihiBatas = false;
   String kategori = "BELUM TERSEDIA";
   bool hasPms = false;
   bool hasDht = false;
@@ -135,6 +144,7 @@ String buildJsonPayload(bool useServerTimestamp = false) {
   json += "\"pm25\":" + jsonNumberOrNull(latest.ispuPm25, 2) + ",";
   json += "\"pm10\":" + jsonNumberOrNull(latest.ispuPm10, 2) + ",";
   json += "\"co\":" + jsonNumberOrNull(latest.ispuCo, 2) + ",";
+  json += "\"melebihiBatas\":" + String(latest.ispuMelebihiBatas ? "true" : "false") + ",";
   json += "\"tertinggi\":" + jsonNumberOrNull(latest.ispuTertinggi, 2) + ",";
   json += "\"kategori\":\"" + latest.kategori + "\"";
   json += "},";
@@ -278,13 +288,7 @@ float hitungPPM_MQ7(float teganganAO_mV) {
 // Berdasarkan Permen LHK No. 14 Tahun 2020
 // Mendukung PM2.5, PM10, dan CO
 // =====================================================
-enum ParameterISPU {
-  ISPU_PM25,
-  ISPU_PM10,
-  ISPU_CO
-};
-
-float hitungISPU(float konsentrasi, ParameterISPU parameter) {
+float hitungISPU(float konsentrasi, uint8_t parameter) {
   if (isnan(konsentrasi) || konsentrasi < 0) {
     return NAN;
   }
@@ -522,6 +526,13 @@ void sampleSensors() {
   float ispuPM10 = hitungISPU(pm10Filtered, ISPU_PM10);
   float ispuCO   = hitungISPU(coUgM3, ISPU_CO);
 
+  // Tandai jika ada konsentrasi yang melampaui batas atas tabel ISPU.
+  // Nilai tetap 500, tetapi web dapat menampilkan label ">500".
+  bool melebihiBatas = false;
+  if (!isnan(pm25Filtered) && pm25Filtered > 500) melebihiBatas = true;
+  if (!isnan(pm10Filtered) && pm10Filtered > 500) melebihiBatas = true;
+  if (!isnan(coUgM3) && coUgM3 > 45000) melebihiBatas = true;
+
   // Nilai ISPU tertinggi dari ketiga parameter
   float ispuTertinggi = NAN;
 
@@ -556,6 +567,7 @@ void sampleSensors() {
   latest.ispuPm10 = ispuPM10;
   latest.ispuCo = ispuCO;
   latest.ispuTertinggi = ispuTertinggi;
+  latest.ispuMelebihiBatas = melebihiBatas;
   latest.kategori = kategoriUdara;
 
   // ---------------------------------------------------
@@ -615,6 +627,7 @@ void sampleSensors() {
   if (!isnan(ispuTertinggi)) {
     Serial.printf("ISPU Tertinggi     : %.2f\n", ispuTertinggi);
     Serial.printf("Kategori Udara     : %s\n", kategoriUdara.c_str());
+    Serial.printf("Melebihi batas     : %s\n", melebihiBatas ? "YA (nilai sebenarnya > 500)" : "TIDAK");
   } else {
     Serial.println("ISPU belum dapat dihitung.");
   }

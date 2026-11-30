@@ -32,7 +32,7 @@ const sampleData = {
   pms5003: { pm25: 33.0, pm10: 41.0 },
   mq7: { adcRaw: 471, adcFiltered: 471.0, voltageMv: 838.0, coPpm: 0.14 },
   dht22: { temperature: 31.7, humidity: 76.3 },
-  ispu: { pm25: 71.93, pm10: 41.0, co: 2.01, tertinggi: 71.93, kategori: "SEDANG" },
+  ispu: { pm25: 71.93, pm10: 41.0, co: 2.01, tertinggi: 71.93, melebihiBatas: false, kategori: "SEDANG" },
   updatedAt: null,
 };
 
@@ -187,6 +187,11 @@ function render(data, fallbackTimestampMs = null) {
 
   setText("ispuTertinggi", Number.isFinite(Number(tertinggi)) ? fmtFixed(tertinggi, 2) : "--");
   setText("hasilIspuTertinggi", Number.isFinite(Number(tertinggi)) ? fmtFixed(tertinggi, 2) : "--");
+  const overEl = document.getElementById("ispuOver");
+  if (overEl) {
+    const over = ispu.melebihiBatas === true || ispu.melebihiBatas === "true";
+    overEl.hidden = !over;
+  }
   setText("kategoriUdara", category.label.toUpperCase());
   const hasilKategoriEl = document.getElementById("hasilKategori");
   if (hasilKategoriEl) {
