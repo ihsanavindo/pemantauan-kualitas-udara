@@ -216,7 +216,11 @@ String buildJsonPayload(bool useServerTimestamp = false) {
 bool kirimJsonFirebase(const String &path, const String &json, bool gunakanPOST) {
   if (!FIREBASE_ENABLED) return false;
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("Firebase: WiFi tidak terhubung, skip kirim.");
+    static unsigned long peringatanTerakhir = 0;
+    if (millis() - peringatanTerakhir > 10000) {
+      peringatanTerakhir = millis();
+      Serial.println("Firebase: WiFi belum terhubung, data ditunda.");
+    }
     return false;
   }
 
@@ -591,10 +595,59 @@ void printWiFiInfo() {
   Serial.print("WiFi terhubung. IP ESP32: ");
   Serial.println(WiFi.localIP());
   Serial.println("Endpoint data: http://" + WiFi.localIP().toString() + "/data");
+  Serial.printf("Sinyal WiFi: %d dBm | Channel: %d\n", WiFi.RSSI(), WiFi.channel());
+}
+
+const char* namaEnkripsiWiFi(wifi_auth_mode_t mode) {
+  switch (mode) {
+    case WIFI_AUTH_OPEN: return "OPEN";
+    case WIFI_AUTH_WEP: return "WEP";
+    case WIFI_AUTH_WPA_PSK: return "WPA";
+    case WIFI_AUTH_WPA2_PSK: return "WPA2";
+    case WIFI_AUTH_WPA_WPA2_PSK: return "WPA/WPA2";
+    case WIFI_AUTH_WPA2_ENTERPRISE: return "WPA2-Enterprise";
+    case WIFI_AUTH_WPA3_PSK: return "WPA3";
+    case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA2/WPA3";
+    default: return "LAINNYA";
+  }
+}
+
+void pindaiWiFi() {
+  Serial.println("Memindai jaringan WiFi 2.4 GHz...");
+  int jumlah = WiFi.scanNetworks();
+  if (jumlah <= 0) {
+    Serial.println("Tidak ada jaringan ditemukan.");
+    Serial.println("Cek: antena, daya, dan pastikan router memancarkan 2.4 GHz.");
+    return;
+  }
+
+  for (int i = 0; i < jumlah; i++) {
+    Serial.printf("  %2d. %-32s RSSI=%4d dBm  ch=%2d  %s\n",
+                  i + 1,
+                  WiFi.SSID(i).c_str(),
+                  WiFi.RSSI(i),
+                  WiFi.channel(i),
+                  namaEnkripsiWiFi(WiFi.encryptionType(i)));
+  }
+  WiFi.scanDelete();
+}
+
+void onWiFiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
+    Serial.println("WiFi: terhubung ke access point.");
+  } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    Serial.print("WiFi: IP didapat = ");
+    Serial.println(WiFi.localIP());
+  } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    wifi_err_reason_t alasan = (wifi_err_reason_t)info.wifi_sta_disconnected.reason;
+    Serial.printf("WiFi: terputus, reason=%d (%s)\n",
+                  (int)alasan, WiFi.disconnectReasonName(alasan));
+  }
 }
 
 void connectWiFi() {
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);  // matikan power save agar koneksi lebih stabil
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
@@ -602,12 +655,22 @@ void connectWiFi() {
   Serial.print("Status");
 
   unsigned long start = millis();
+  unsigned long statusTerakhir = 0;
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
-    if (millis() - start > 20000) {
-      Serial.println("\nGagal terhubung WiFi (timeout). Akan mencoba ulang otomatis di background.");
-      Serial.println("Pastikan: SSID/password benar, WiFi 2.4GHz, dan sinyal stabil.");
+
+    if (millis() - statusTerakhir >= 2000) {
+      statusTerakhir = millis();
+      Serial.printf(" [status=%d]", WiFi.status());
+    }
+
+    if (millis() - start > 30000) {
+      Serial.println("\nGagal terhubung WiFi (timeout 30 detik).");
+      Serial.printf("Status akhir: %d\n", WiFi.status());
+      pindaiWiFi();
+      Serial.println("Akan mencoba ulang otomatis di background.");
+      Serial.println("Pastikan: SSID/password benar, 2.4 GHz, WPA2, channel 1-11, sinyal kuat.");
       return;
     }
   }
@@ -642,6 +705,7 @@ void setup() {
   Serial.println("Inisialisasi sensor selesai.");
   delay(100);
 
+  WiFi.onEvent(onWiFiEvent);
   Serial.println("Memulai koneksi WiFi...");
   connectWiFi();
 

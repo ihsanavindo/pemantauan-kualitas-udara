@@ -84,8 +84,12 @@ def main() -> int:
         print(f"File tidak ditemukan: {args.csv}", file=sys.stderr)
         return 1
 
-    time_col = "receivedAt_wib" if "receivedAt_wib" in df.columns else "receivedAt_utc"
-    if time_col not in df.columns:
+    # Prioritaskan waktu pengukuran dari alat (WIB), bukan waktu diterima server.
+    for kandidat in ("waktu_wib", "waktu_utc", "receivedAt_wib", "receivedAt_utc"):
+        if kandidat in df.columns:
+            time_col = kandidat
+            break
+    else:
         print(
             "Kolom waktu tidak ditemukan. Jalankan export_history.py terlebih dahulu.",
             file=sys.stderr,

@@ -92,7 +92,34 @@ Opsi lain:
 ```bash
 python export_history.py --device esp32-untan-01 --out data_historis.csv
 python export_history.py --auth "TOKEN_FIREBASE"
+
+# Bangun ulang CSV dari JSON mentah yang sudah tersimpan (tanpa internet)
+python export_history.py --from-raw data_historis_raw.json --out data_historis.csv
 ```
+
+### Cara membaca CSV
+
+Kolom waktu sengaja diletakkan paling depan:
+
+| Kolom | Arti |
+|---|---|
+| `waktu_wib` | Waktu pengukuran dari jam alat (NTP), zona WIB. **Pakai ini untuk analisis.** |
+| `waktu_utc` | Sama, dalam UTC |
+| `diterima_wib` | Waktu server Firebase menerima data (WIB). Selisihnya dengan `waktu_wib` menunjukkan keterlambatan jaringan |
+| `diterima_utc` | Sama, dalam UTC |
+
+Satu baris = satu agregat **1 menit**. Kolom angka tanpa akhiran `Min`/`Max`
+adalah rata-rata 1 menit dari 30 sampel (interval 2 detik).
+
+| Kelompok | Kolom | Satuan |
+|---|---|---|
+| Identitas | `deviceId`, `fw`, `samples` | — |
+| Partikulat | `pm25`, `pm10` (+`Min`, `Max`) | µg/m³ |
+| Gas | `coPpm` (+`Min`, `Max`), `coUgM3` | ppm, µg/m³ |
+| Suhu & RH | `temperature`, `humidity` (+`Min`, `Max`) | °C, % |
+| ISPU | `ispuPm25`, `ispuPm10`, `ispuCo`, `ispu`, `kategori`, `melebihiBatas` | indeks |
+| Diagnostik | `rssi`, `uptimeSec`, `freeHeap`, `pmsOk`, `dhtOk` | — |
+| Mentah | `firebaseKey`, `measuredAt`, `receivedAt` | epoch ms |
 
 ## 6. Analisis ISPU
 
