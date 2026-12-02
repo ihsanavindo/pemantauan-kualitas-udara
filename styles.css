@@ -241,8 +241,14 @@ h1 { margin: 0; font-size: clamp(1.4rem, 2.8vw, 2.1rem); line-height: 1.2; }
   .trend-head { flex-direction: column; }
   .trend-tabs { width: 100%; justify-content: space-between; }
   .trend-tab { padding: 7px 8px; font-size: .78rem; }
-  .trend-chart-wrap { height: 210px; }
+  .trend-chart-wrap { height: 230px; }
   .trend-card { padding: 18px 14px 12px; }
+  .trend-value { font-size: 2.6rem; }
+  .trend-note { flex-direction: column; gap: 2px; font-size: .74rem; }
+  .legend { align-items: start; }
+  .legend-item { align-items: flex-start; }
+  .legend-item .swatch { margin-top: 3px; }
+  .legend-item div { font-size: .82rem; }
 }
 @media (max-width: 560px) {
   .topbar { flex-direction: column; }

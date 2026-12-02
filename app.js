@@ -573,7 +573,7 @@ function renderTrend(message) {
 
   const width = wrap.clientWidth || 640;
   const height = wrap.clientHeight || 250;
-  const pad = { top: 18, right: 16, bottom: 26, left: 40 };
+  const pad = { top: 18, right: 16, bottom: 30, left: 40 };
   const plotW = Math.max(10, width - pad.left - pad.right);
   const plotH = Math.max(10, height - pad.top - pad.bottom);
 
@@ -622,7 +622,9 @@ function renderTrend(message) {
     })
     .join("");
 
-  const labelCount = Math.min(6, xy.length);
+  // Jumlah label sumbu X mengikuti lebar grafik agar tidak bertumpuk di layar HP
+  const maxLabels = Math.max(2, Math.min(6, Math.floor(plotW / 52)));
+  const labelCount = Math.min(maxLabels, xy.length);
   const idxLabel = [];
   for (let i = 0; i < labelCount; i++) {
     idxLabel.push(Math.round((i * (xy.length - 1)) / Math.max(1, labelCount - 1)));
@@ -631,7 +633,7 @@ function renderTrend(message) {
     .map((idx) => {
       const p = xy[idx];
       const anchor = idx === 0 ? "start" : idx === xy.length - 1 ? "end" : "middle";
-      return `<text x="${r2(p.x)}" y="${height - 7}" text-anchor="${anchor}" fill="currentColor" fill-opacity="0.85" font-size="11">${wibClock(p.t)}</text>`;
+      return `<text class="trend-xlabel" x="${r2(p.x)}" y="${height - 7}" text-anchor="${anchor}" fill="currentColor" fill-opacity="0.85" font-size="11">${wibClock(p.t)}</text>`;
     })
     .join("");
 
@@ -662,7 +664,38 @@ function renderTrend(message) {
   `;
 
   trend.geo = { xy, pad, plotW, plotH };
+  fitXLabels(svg);
   setText("trendMeta", `${points.length} titik · ${wibClock(points[0].t)}–${wibClock(tip.t)} WIB`);
+}
+
+// Buang label sumbu X yang bertumpuk, berdasarkan lebar teks sebenarnya.
+// Ini membuat grafik tetap rapi walau layar sempit atau ukuran font sistem diperbesar.
+function fitXLabels(svg) {
+  const labels = [...svg.querySelectorAll("text.trend-xlabel")];
+  if (labels.length <= 2) return;
+
+  let boxes;
+  try {
+    boxes = labels.map((el) => {
+      const b = el.getBBox();
+      return { el, l: b.x, r: b.x + b.width };
+    });
+  } catch (err) {
+    return; // getBBox gagal bila SVG belum ter-layout
+  }
+
+  const first = boxes[0];
+  const last = boxes[boxes.length - 1];
+  let prevRight = first.r;
+
+  for (let i = 1; i < boxes.length - 1; i++) {
+    const cur = boxes[i];
+    if (cur.l - prevRight >= 8 && last.l - cur.r >= 8) {
+      prevRight = cur.r;
+    } else {
+      cur.el.remove();
+    }
+  }
 }
 
 function hideTrendHover() {
