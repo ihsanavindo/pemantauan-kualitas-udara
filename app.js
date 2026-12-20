@@ -207,8 +207,8 @@ function render(data, fallbackTimestampMs = null) {
   setText("hasilIspuPm10", Number.isFinite(Number(ispu.pm10)) ? fmtFixed(ispu.pm10, 2) : "--");
   setText("hasilIspuCo", Number.isFinite(Number(ispu.co)) ? fmtFixed(ispu.co, 2) : "--");
 
-  // Breakdown card: CO, Suhu, Kelembapan (sesuai permintaan)
-  setText("breakdownCo", Number.isFinite(Number(mq7.coPpm)) ? fmtFixed(mq7.coPpm, 2) : "--");
+  // Breakdown card: ISPU CO, Suhu, Kelembapan (sesuai permintaan)
+  setText("breakdownCo", Number.isFinite(Number(ispu.co)) ? fmtFixed(ispu.co, 2) : "--");
   setText("breakdownSuhu", Number.isFinite(Number(dht.temperature)) ? fmtFixed(dht.temperature, 2) : "--");
   setText("breakdownKelembapan", Number.isFinite(Number(dht.humidity)) ? fmtFixed(dht.humidity, 2) : "--");
 
