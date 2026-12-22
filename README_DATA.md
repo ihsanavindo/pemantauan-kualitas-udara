@@ -162,3 +162,47 @@ python analisis_ispu.py --csv data_historis.csv --freq 1h --out ringkasan_per_ja
 3. Pastikan `FIREBASE_ENABLED = true` dan WiFi terhubung.
 4. Jika memakai Firebase Rules, pastikan `FIREBASE_AUTH` diisi token yang valid.
 5. Cek sinkronisasi NTP; jika `measuredAt` bernilai `null`, waktu belum tersinkron.
+
+## 9. Reset data setelah kalibrasi
+
+Data sebelum alat dikalibrasi tidak boleh dicampur dengan data penelitian.
+`reset_history.py` membaca isi Firebase terlebih dahulu, menampilkan ringkasannya,
+lalu (setelah `--hapus`) mengarsipkan data lama ke folder `arsip/` sebelum
+menghapus node yang diminta.
+
+Lihat status tanpa mengubah apa pun (dry-run):
+
+```bash
+python reset_history.py
+```
+
+Arsipkan lalu hapus `/history` saja (paling aman; rekomendasi):
+
+```bash
+python reset_history.py --hapus
+```
+
+Hapus juga metadata alat dan data dashboard:
+
+```bash
+python reset_history.py --hapus --hapus-meta --hapus-latest
+```
+
+Opsi `--device`, `--auth "TOKEN_FIREBASE"`, dan `--arsip-dir` tersedia bila
+diperlukan. Jika Firebase Rules menolak penghapusan, gunakan Firebase Console:
+buka node `/history/esp32-untan-01`, lalu hapus node tersebut secara manual.
+
+Catatan:
+
+- Data baru akan masuk mulai menit berikutnya setelah `/history` kosong.
+- Perangkat ESP32 tidak perlu di-reset; buffer RAM hanya menyimpan record yang
+  belum terkirim dan hilang saat perangkat dimatikan.
+- Arsip di folder `arsip/sebelum-reset-*/` bisa diubah menjadi CSV kapan saja:
+
+```bash
+python export_history.py --from-raw "arsip/sebelum-reset-YYYYMMDD-HHMMSS/history_esp32-untan-01.json" --out arsip_lama.csv
+```
+
+- Setelah reset, jalankan `python export_history.py` dan `python analisis_ispu.py`
+  ulang agar data yang dianalisis hanya berisi data pasca-kalibrasi.
+- Catat tanggal/waktu reset sebagai tanggal mulai data penelitian di laporan.

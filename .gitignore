@@ -3,6 +3,9 @@ data_historis*.csv
 data_historis*.json
 ringkasan_*.csv
 
+# Arsip data sebelum reset
+arsip/
+
 # Python
 __pycache__/
 *.pyc
